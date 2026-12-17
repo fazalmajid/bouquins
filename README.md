@@ -15,13 +15,13 @@ Everything runs locally in one process: no external database, no cloud
 service, no API keys. The only network access is the one-time download of
 the embedding model.
 
-**An NVIDIA GPU is required.** Embedding uses CUDA and flash attention, so
-it needs an NVIDIA GPU of the Ampere generation or newer (compute
-capability 8.0+) and the CUDA toolkit. AMD (ROCm), Intel and Apple GPUs are
-not supported: the inference library, candle, has no backend for them.
-bouquins also builds without CUDA and then runs the model on the CPU, but
-that is only practical for development and tests; indexing a real library
-on the CPU is unrealistic.
+**An NVIDIA or Apple Silicon GPU is required.** Embedding runs either on an
+NVIDIA GPU of the Ampere generation or newer (compute capability 8.0+), with
+CUDA and flash attention, or on the GPU of an Apple Silicon Mac, with Metal.
+AMD (ROCm) and Intel GPUs are not supported. bouquins also builds without
+GPU support and then runs the model on the CPU, but that is only practical
+for development and tests; indexing a real library on the CPU is
+unrealistic.
 
 ## What it does
 
@@ -61,7 +61,7 @@ on the CPU is unrealistic.
 | PDF text | `pdftotext` from poppler, one page at a time (form feeds) |
 | PDF thumbnails | Ghostscript, first page as a JPEG at 50 dpi |
 | Chunking | the model's own tokenizer: windows of about 400 tokens that end at sentence or paragraph breaks and overlap by up to 64 tokens |
-| Embeddings | [`intfloat/multilingual-e5-base`](https://huggingface.co/intfloat/multilingual-e5-base) (XLM-RoBERTa, 768 dimensions) with [candle](https://github.com/huggingface/candle), in f16 on an NVIDIA GPU with CUDA |
+| Embeddings | [`intfloat/multilingual-e5-base`](https://huggingface.co/intfloat/multilingual-e5-base) (XLM-RoBERTa, 768 dimensions) with [candle](https://github.com/huggingface/candle), in f16 on an NVIDIA GPU with CUDA or an Apple GPU with Metal |
 | Vector store | Chroma's Rust crates, linked in-process: SQLite for metadata and documents, HNSW for the vectors |
 | Web UI | [axum](https://github.com/tokio-rs/axum) with server-rendered HTML and [htmx](https://four.htmx.org/) 4.0.0; no JavaScript build step, no CDN |
 
@@ -75,9 +75,10 @@ Some details:
   code was removed from them (see `chroma/NOTICE`).
 - **A custom encoder for speed.** `src/xlmr.rs` is bouquins' own
   XLM-RoBERTa encoder. It packs each batch's passages end to end without
-  padding and uses variable-length flash attention, which is several times
-  faster than candle's stock implementation, which pads and masks. A test
-  checks that both produce the same vectors.
+  padding. On CUDA it uses variable-length flash attention, which is several
+  times faster than candle's stock implementation, which pads and masks. On
+  Metal it calls candle's fused attention kernel once per passage. A test
+  checks that the encoder produces the same vectors as candle's.
 - **One GPU consumer, many CPU workers.** Text extraction, cover generation
   and chunking run on a pool of worker threads (`--threads`, default 8,
   with `pdftotext` and Ghostscript under `nice`). A single thread embeds and
@@ -107,6 +108,17 @@ RTX A2000 (12 GB):
 Embedding is the bottleneck, so indexing time scales with the GPU and
 with the amount of text: a large encyclopedia alone took 43 minutes.
 
+Embedding throughput by GPU, in passages per second:
+
+| GPU | While indexing | Benchmark (~500-token passages) |
+|---|---|---|
+| NVIDIA RTX A2000 (12 GB), CUDA | 130 | |
+| Apple M1 Ultra (48 GPU cores), Metal | 55 | 44 |
+
+The M1 Ultra indexing figure is from a single generated ePub of about 3,000
+passages, not from a full library. The benchmark is the ignored `bench`
+test.
+
 ## Building
 
 Requirements:
@@ -115,9 +127,19 @@ Requirements:
   rustup installs automatically.
 - `protoc` (the protobuf compiler), used by Chroma's types crate.
 - A C++ compiler (for hnswlib).
-- An NVIDIA GPU of the Ampere generation or newer (compute capability
-  8.0+, which flash attention needs) and the CUDA toolkit. cudarc 0.19
-  supports CUDA up to 13.4.
+- A GPU: either an NVIDIA GPU of the Ampere generation or newer (compute
+  capability 8.0+, which flash attention needs) with the CUDA toolkit
+  (cudarc 0.19 supports CUDA up to 13.4), or an Apple Silicon Mac.
+
+The `cuda` and `metal` features are mutually exclusive.
+
+### Apple Silicon (Metal)
+
+Build with the `metal` feature:
+
+    cargo build --release --features metal
+
+### NVIDIA (CUDA)
 
 Build with the `cuda` feature:
 
@@ -132,18 +154,20 @@ Build with the `cuda` feature:
   how many run at once; the default is half the cores, which can exhaust
   memory. Raising it speeds up the build if you have the memory.
 
-The binary is `target/release/bouquins`.
+### Without a GPU
 
-Without `--features cuda`, `cargo build` produces a CPU-only binary. It is
-useful for development and for running the tests on machines without a
-GPU, but too slow to index a real library.
+The binary is `target/release/bouquins` in all cases.
+
+Without `--features cuda` or `--features metal`, `cargo build` produces a
+CPU-only binary. It is useful for development and for running the tests on
+machines without a GPU, but too slow to index a real library.
 
 ## Running
 
 Runtime requirements:
 
 - `pdftotext` (poppler-utils) and `gs` (Ghostscript) on `PATH`.
-- The CUDA runtime libraries on `LD_LIBRARY_PATH` (for example
+- With CUDA, the CUDA runtime libraries on `LD_LIBRARY_PATH` (for example
   `/usr/local/cuda-13.4/lib64`).
 
 Download the embedding model once (about 1.1 GB) into a data directory:

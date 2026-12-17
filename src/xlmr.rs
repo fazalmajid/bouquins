@@ -1,7 +1,7 @@
 //! XLM-RoBERTa encoder over packed sequences: the tokens of a batch are
 //! concatenated with no padding, so no attention mask is needed. On CUDA,
 //! attention is flash-attention 2 (varlen); elsewhere it is computed one
-//! sequence at a time.
+//! sequence at a time, with a fused kernel on Metal.
 //!
 //! Weight names follow Hugging Face's `XLMRobertaModel` checkpoints.
 
@@ -162,8 +162,28 @@ impl Encoder {
                 false,
             );
         }
+        #[cfg(feature = "metal")]
+        if q.device().is_metal() {
+            return sdpa_attention(q, k, v, &batch.lens, scale);
+        }
         reference_attention(q, k, v, &batch.lens, scale)
     }
+}
+
+/// Fused attention on Metal. sdpa has no variable-length packing, so it is
+/// called once per sequence.
+#[cfg(feature = "metal")]
+fn sdpa_attention(q: &Tensor, k: &Tensor, v: &Tensor, lens: &[usize], scale: f32) -> Result<Tensor> {
+    let mut outs = Vec::with_capacity(lens.len());
+    let mut off = 0;
+    for &n in lens {
+        // (n, heads, dim) -> (1, heads, n, dim)
+        let part = |t: &Tensor| t.narrow(0, off, n)?.transpose(0, 1)?.unsqueeze(0)?.contiguous();
+        let o = candle_nn::ops::sdpa(&part(q)?, &part(k)?, &part(v)?, None, false, scale, 1.0)?;
+        outs.push(o.squeeze(0)?.transpose(0, 1)?);
+        off += n;
+    }
+    Tensor::cat(&outs, 0)
 }
 
 /// Plain softmax attention, one sequence at a time.
@@ -253,6 +273,41 @@ mod tests {
         .unwrap();
         let plain = reference_attention(&q, &k, &v, &lens, 0.125).unwrap();
         let diff = (flash.to_dtype(DType::F32).unwrap() - plain.to_dtype(DType::F32).unwrap())
+            .unwrap()
+            .abs()
+            .unwrap()
+            .flatten_all()
+            .unwrap()
+            .max(0)
+            .unwrap()
+            .to_scalar::<f32>()
+            .unwrap();
+        assert!(diff < 1e-2, "max difference {diff}");
+    }
+
+    /// Metal's fused attention agrees with the reference on uneven sequences.
+    #[cfg(feature = "metal")]
+    #[test]
+    fn sdpa_matches_reference() {
+        let dev = Device::new_metal(0).unwrap();
+        let lens = [5usize, 130, 1, 64];
+        let total: usize = lens.iter().sum();
+        let r = |seed: f32| {
+            Tensor::arange(0f32, (total * 12 * 64) as f32, &dev)
+                .unwrap()
+                .affine(0.37, seed as f64)
+                .unwrap()
+                .sin()
+                .unwrap()
+                .reshape((total, 12, 64))
+                .unwrap()
+                .to_dtype(DType::F16)
+                .unwrap()
+        };
+        let (q, k, v) = (r(0.1), r(0.7), r(1.3));
+        let fused = sdpa_attention(&q, &k, &v, &lens, 0.125).unwrap();
+        let plain = reference_attention(&q, &k, &v, &lens, 0.125).unwrap();
+        let diff = (fused.to_dtype(DType::F32).unwrap() - plain.to_dtype(DType::F32).unwrap())
             .unwrap()
             .abs()
             .unwrap()
