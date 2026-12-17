@@ -6,10 +6,10 @@ bouquins scans a directory tree of books, extracts their full text, splits
 it into passages, embeds each passage with a multilingual model and stores
 the vectors in an embedded copy of [Chroma](https://github.com/chroma-core/chroma).
 You then search by meaning rather than by keyword, in English, French or any
-of the model's ~100 languages, from a small web UI. Exact full-text search
-is also available. Results are the best
-matching passages grouped by book, with covers and a link that opens the
-book at the right page.
+of the model's ~100 languages, from a small web UI. Full-text search using
+a Google-like syntax is also available. Results are the best matching
+passages grouped by book, with covers and a link that opens the book at the
+right page.
 
 Everything runs locally in one process: no external database, no cloud
 service, no API keys. The only network access is the one-time download of
