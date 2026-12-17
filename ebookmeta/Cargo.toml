@@ -1,0 +1,18 @@
+[package]
+name = "ebookmeta"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "ePub and PDF eBook metadata, covers and text (vendored from ebooklist)"
+license = "AGPL-3.0-only"
+
+[lib]
+name = "ebookmeta"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ebooklist"
+path = "src/main.rs"
+
+[dependencies]
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }

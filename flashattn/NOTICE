@@ -1,0 +1,35 @@
+This directory builds candle-flash-attn 0.11.1, the flash-attention
+layer of candle <https://github.com/huggingface/candle> (upstream git
+commit 59f8e903ca80a32ea7f8514b39748fc979e69e82), with only the CUDA
+kernel bouquins uses.
+
+upstream/ is the crate as released on crates.io, unmodified, except that
+Cargo's local .cargo-ok marker was removed. Its Rust code is licensed
+under the MIT license or the Apache License, Version 2.0 (LICENSE-MIT,
+LICENSE-APACHE). Its CUDA kernels come from flash-attention
+<https://github.com/Dao-AILab/flash-attention> by Tri Dao and
+contributors, under the BSD 3-Clause license (LICENSE-flash-attention).
+The build fetches and compiles NVIDIA CUTLASS (BSD 3-Clause) at the
+commit pinned in build.rs.
+
+Modifications
+-------------
+
+Cargo.toml and build.rs replace upstream's. The source files in upstream/
+are not edited. At build time, build.rs:
+
+- copies upstream/kernels to Cargo's OUT_DIR;
+- replaces the run_mha_fwd function of the copied flash_api.cu with one
+  that calls only the fp16, head-dimension-64, non-causal kernel, and
+  aborts with a message for any other configuration;
+- compiles flash_api.cu and flash_fwd_hdim64_fp16_sm80.cu, instead of
+  upstream's 53 files, with upstream's nvcc options.
+
+build.rs checks that upstream's run_mha_fwd is exactly the text it
+expects and stops the build otherwise, so a new candle release cannot be
+patched silently. The upstream tests, which cover other head
+dimensions, are not built.
+
+To upgrade: replace upstream/ with the new release of candle-flash-attn,
+update the version in Cargo.toml and, if the build stops, UPSTREAM_DISPATCH,
+DISPATCH and KERNELS in build.rs.

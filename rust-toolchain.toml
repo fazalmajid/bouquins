@@ -1,0 +1,4 @@
+[toolchain]
+# bouquins: candle 0.11 needs a newer Rust than upstream Chroma (1.92.0).
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "llvm-tools-preview"]

@@ -1,0 +1,88 @@
+This directory contains code from Chroma
+<https://github.com/chroma-core/chroma>, by the Chroma authors, licensed
+under the Apache License, Version 2.0. The license text is in LICENSE in
+this directory, and Chroma's own README is kept as README.chroma.md.
+
+The rest of the bouquins repository is licensed under the GNU Affero
+General Public License, version 3 only (see ../LICENSE). The files in this
+directory remain under the Apache License, Version 2.0, including the
+modifications listed below.
+
+Origin
+------
+
+Chroma release 1.5.9 (Python 1.5.9, CLI 1.4.4, JS 3.4.5),
+commit 11f3c7435e71024aa0a2b53710a28d3289d922d1.
+
+Only the parts bouquins links are included: idl/ (protobuf definitions)
+and these crates under rust/:
+
+    api-types blockstore cache config distance error frontend index log
+    mdac memberlist metering metering-macros segment sqlite storage sysdb
+    system tracing types
+
+Chroma's clients, documentation, examples, Go services, distributed
+services (worker, garbage collector, log service, ...) and its workspace
+Cargo.toml are not included. The bouquins Cargo.toml at the repository
+root defines the workspace.
+
+Modifications
+-------------
+
+Each modified file starts with a "Modified by bouquins" comment.
+
+rust/storage
+    Removed the S3, admission-controlled S3 and object-store (Google Cloud
+    Storage) backends (s3.rs, admissioncontrolleds3.rs, object_storage.rs,
+    metrics.rs) and their integration tests, along with the aws-sdk-s3,
+    aws-config, aws-smithy-types, object_store, opentelemetry, rand and
+    chroma-tracing dependencies. Only local filesystem storage remains;
+    S3 and object-store configurations are rejected with an error.
+    StorageRequestPriority and DeletedObjects moved to the crate root.
+
+rust/memberlist
+    Removed the Kubernetes custom-resource memberlist provider and its
+    kube, k8s-openapi, schemars and futures dependencies. The provider
+    type remains as a stub whose configuration always fails.
+
+rust/tracing
+    Removed the OTLP trace and metric exporters (opentelemetry-otlp,
+    fastrace, fastrace-opentelemetry, rustls) and the Tokio runtime
+    metrics they reported; init_otel_layer returns a no-op layer. Removed
+    trace-context propagation (opentelemetry_sdk, tracing-opentelemetry):
+    the W3C propagator, get_current_trace_id, the trace and span ID
+    headers of the gRPC client layer, the gRPC server trace layer, and
+    the HTTP tracing middleware (tower_tracing) with its axum, tower-http
+    and futures dependencies. Removed the unused chroma-system and uuid
+    dependencies.
+
+rust/frontend
+    Removed the HTTP API server (server.rs, server_middleware.rs,
+    traced_json.rs, the admission control in ac.rs, Swagger UI) with its
+    entry points, error response types and the frontend_service binary,
+    and the utoipa-axum, utoipa-swagger-ui and tracing-opentelemetry
+    dependencies. Removed the unused chroma (HTTP client) and worker
+    dependencies. The Frontend engine bouquins uses is unchanged.
+
+rust/index
+    Removed the benchmarks and example that need chroma-benchmark, and the
+    unused parquet, tikv-jemallocator and faer dependencies.
+
+rust/types, rust/sqlite
+    Removed the optional pyo3 (Python bindings) code and dependency, and
+    from types the unused chrono and criterion dependencies.
+
+rust/sysdb
+    Removed the chroma-task-manager binary, a distributed-mode tool, and
+    its clap dependency.
+
+rust/blockstore, rust/index, rust/segment
+    Import StorageRequestPriority from the chroma-storage crate root.
+
+Workspace
+    The repository root Cargo.toml replaces Chroma's. It keeps only the
+    dependencies these crates use, upgrades tantivy from 0.22 to 0.27
+    (lru 0.12 had an advisory; the full-text tests pass unchanged), limits
+    sqlx to its SQLite driver (no Postgres, MySQL, macros, migrations,
+    JSON, any or chrono support, none of which these crates use), and
+    builds release binaries with line-tables-only debug info.

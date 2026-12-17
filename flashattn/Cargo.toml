@@ -1,0 +1,38 @@
+# candle-flash-attn 0.11.1, building only the kernel bouquins uses.
+#
+# upstream/ is the released crate, unmodified. This manifest and build.rs
+# replace upstream's: build.rs copies the kernels to OUT_DIR, narrows the
+# dispatch in flash_api.cu to fp16, head dimension 64, non-causal, and
+# compiles 2 CUDA files instead of 53. See NOTICE.
+#
+# The root Cargo.toml substitutes this crate for the one on crates.io with
+# [patch.crates-io], so it keeps upstream's name and version.
+[package]
+name = "candle-flash-attn"
+version = "0.11.1"
+edition = "2021"
+description = "candle-flash-attn with only the fp16, head-dimension-64 kernel (bouquins)"
+license = "MIT OR Apache-2.0"
+build = "build.rs"
+publish = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+
+[lib]
+name = "candle_flash_attn"
+path = "upstream/src/lib.rs"
+
+[features]
+default = []
+cudnn = ["candle/cudnn"]
+
+[dependencies]
+candle = { package = "candle-core", version = "0.11.1", features = ["cuda"] }
+half = { version = "2.3.1", features = ["num-traits"] }
+
+[build-dependencies]
+anyhow = { version = "1", features = ["backtrace"] }
+cudaforge = "0.1.2"

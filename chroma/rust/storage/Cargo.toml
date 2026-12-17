@@ -1,0 +1,27 @@
+# Modified by bouquins: removed the S3 and object-store (GCS) backends and
+# their dependencies; only local filesystem storage remains. See chroma/NOTICE.
+[package]
+name = "chroma-storage"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+async-trait = { workspace = true }
+bytes = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+chroma-config = { workspace = true }
+chroma-error = { workspace = true }
+chroma-types = { workspace = true }
+
+[dev-dependencies]
+rand_xorshift = { workspace = true }
