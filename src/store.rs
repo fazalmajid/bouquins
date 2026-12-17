@@ -14,7 +14,7 @@ use chroma_frontend::{
 };
 use chroma_log::config::{LogConfig, SqliteLogConfig};
 use chroma_segment::local_segment_manager::LocalSegmentManagerConfig;
-use chroma_sqlite::config::SqliteDBConfig;
+use chroma_sqlite::{config::SqliteDBConfig, db::SqliteDb};
 use chroma_sysdb::{SqliteSysDbConfig, SysDbConfig};
 use chroma_system::System;
 use chroma_types::{
@@ -23,6 +23,8 @@ use chroma_types::{
     MetadataValue, QueryRequest, RawWhereFields, UpdateMetadata, UpdateMetadataValue,
     UpsertCollectionRecordsRequest,
 };
+use crate::fts5::fts5_term;
+use std::ops::Range;
 use std::path::Path;
 
 const TENANT: &str = "default_tenant";
@@ -32,10 +34,25 @@ const COLLECTION: &str = "chunks";
 /// Number of HNSW indexes kept in memory; there is one per collection.
 const HNSW_CACHE: usize = 64;
 
+/// Chroma keeps every document in this FTS5 table (trigram tokenizer), with
+/// `embeddings.id` as the rowid. Its own API only offers LIKE and REGEXP on
+/// it, so query it directly for MATCH and BM25 ranking. Matches are
+/// delimited by the control characters that `split_marks` removes.
+const FULLTEXT_SQL: &str = "
+SELECT b.string_value, coalesce(l.string_value, ''), f.text
+FROM (SELECT rowid, rank,
+             highlight(embedding_fulltext_search, 0, char(2), char(3)) AS text
+      FROM embedding_fulltext_search
+      WHERE embedding_fulltext_search MATCH ? ORDER BY rank LIMIT ?) f
+JOIN embedding_metadata b ON b.id = f.rowid AND b.key = 'book'
+LEFT JOIN embedding_metadata l ON l.id = f.rowid AND l.key = 'loc'
+ORDER BY f.rank";
+
 #[derive(Clone)]
 pub struct Store {
     frontend: Frontend,
     system: System,
+    db: SqliteDb,
     collection: CollectionUuid,
     max_batch: usize,
 }
@@ -55,8 +72,26 @@ pub struct Hit {
     pub loc: String,
     pub text: String,
     /// Squared L2 distance; the embeddings are unit vectors, so
-    /// cosine similarity is 1 - distance / 2.
-    pub distance: f32,
+    /// cosine similarity is 1 - distance / 2. None for full-text hits.
+    pub distance: Option<f32>,
+    /// Byte ranges of `text` that match a full-text query, in order.
+    pub marks: Vec<Range<usize>>,
+}
+
+/// Remove the match delimiters from `highlight()` output, and return the
+/// text with the ranges they enclosed.
+fn split_marks(s: &str) -> (String, Vec<Range<usize>>) {
+    let mut text = String::with_capacity(s.len());
+    let mut marks = Vec::new();
+    let mut start = None;
+    for c in s.chars() {
+        match c {
+            '\u{2}' => start = Some(text.len()),
+            '\u{3}' => marks.extend(start.take().map(|b| b..text.len())),
+            c => text.push(c),
+        }
+    }
+    (text, marks)
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -114,6 +149,8 @@ impl Store {
             .await
             .map_err(err)?;
 
+        let db = registry.get::<SqliteDb>().map_err(err)?;
+
         let configuration = InternalCollectionConfiguration::try_from_config(
             CollectionConfiguration { hnsw: None, spann: None, embedding_function: None },
             frontend.get_default_knn_index(),
@@ -133,7 +170,7 @@ impl Store {
         .map_err(err)?;
         let collection = frontend.create_collection(request).await.map_err(err)?;
         let max_batch = frontend.get_max_batch_size() as usize;
-        Ok(Store { frontend, system, collection: collection.collection_id, max_batch })
+        Ok(Store { frontend, system, db, collection: collection.collection_id, max_batch })
     }
 
     /// Insert or replace chunks with their embeddings.
@@ -212,14 +249,32 @@ impl Store {
         for _ in ids {
             let text = docs.next().flatten().unwrap_or_default();
             let meta = metas.next().flatten().unwrap_or_default();
-            let distance = dists.next().flatten().unwrap_or(f32::MAX);
+            let distance = Some(dists.next().flatten().unwrap_or(f32::MAX));
             let s = |k: &str| match meta.get(k) {
                 Some(MetadataValue::Str(s)) => s.clone(),
                 _ => String::new(),
             };
-            hits.push(Hit { book: s("book"), loc: s("loc"), text, distance });
+            hits.push(Hit { book: s("book"), loc: s("loc"), text, distance, marks: Vec::new() });
         }
         Ok(hits)
+    }
+
+    /// The `n` best chunks for a full-text query, in the syntax of
+    /// `fts5_term`.
+    pub async fn fulltext(&self, query: &str, n: u32) -> Result<Vec<Hit>, String> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(FULLTEXT_SQL)
+            .bind(fts5_term(query))
+            .bind(n)
+            .fetch_all(self.db.get_conn())
+            .await
+            .map_err(err)?;
+        Ok(rows
+            .into_iter()
+            .map(|(book, loc, text)| {
+                let (text, marks) = split_marks(&text);
+                Hit { book, loc, text, distance: None, marks }
+            })
+            .collect())
     }
 
     pub async fn shutdown(&self) {
@@ -255,7 +310,7 @@ mod tests {
         assert_eq!(hits.len(), 3);
         assert_eq!(hits[0].book, "b");
         assert_eq!(hits[0].text, "text of b:0");
-        assert!(hits[0].distance.abs() < 1e-5);
+        assert!(hits[0].distance.unwrap().abs() < 1e-5);
 
         store.delete_book("a").await.unwrap();
         let hits = store.query(unit(0), 3).await.unwrap();
@@ -267,6 +322,55 @@ mod tests {
         drop(store);
         let store = Store::open(dir.path()).await.unwrap();
         assert_eq!(store.query(unit(2), 3).await.unwrap().len(), 1);
+        store.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fulltext() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        let chunk = |book: &str, text: &str| Chunk {
+            id: format!("{book}:0"),
+            book: book.into(),
+            loc: "p.7".into(),
+            ord: 0,
+            text: text.into(),
+        };
+        let chunks = [
+            chunk("a", "The fall of the Roman republic"),
+            chunk("b", "The republic did not fall; l'empire came later"),
+            chunk("c", "A note on title:page syntax"),
+        ];
+        store.upsert(&chunks, vec![vec![1.0, 0.0], vec![0.0, 1.0], vec![0.6, 0.8]]).await.unwrap();
+
+        // No semantic query first: the index must be current after upsert.
+        for (q, expected) in [
+            ("republic", &["a", "b"][..]),
+            ("REPUBLIC fall", &["a", "b"]),
+            ("\"fall of the\"", &["a"]),
+            ("republic NOT roman", &["b"]),
+            ("(roman OR title:page) NOT later", &["a", "c"]),
+            ("l'empire", &["b"]),
+            ("fall of roman", &["a"]),
+            ("republic AND", &[]),
+            ("absent", &[]),
+        ] {
+            let mut books: Vec<String> =
+                store.fulltext(q, 10).await.unwrap().into_iter().map(|h| h.book).collect();
+            books.sort();
+            assert_eq!(books, expected, "{q}");
+        }
+        let hits = store.fulltext("roman", 10).await.unwrap();
+        assert_eq!((hits[0].loc.as_str(), hits[0].distance), ("p.7", None));
+        assert_eq!(hits[0].text, "The fall of the Roman republic");
+        assert_eq!(hits[0].marks, [16..21]);
+        let hits = store.fulltext("\"fall of the\" republic", 10).await.unwrap();
+        assert_eq!(hits[0].marks, [4..15, 22..30]);
+        assert_eq!(store.fulltext("republic", 1).await.unwrap().len(), 1);
+        assert!(store.fulltext("(republic", 10).await.is_err());
+
+        store.delete_book("a").await.unwrap();
+        assert!(store.fulltext("roman", 10).await.unwrap().is_empty());
         store.shutdown().await;
     }
 }

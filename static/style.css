@@ -28,6 +28,10 @@ form.search input[type=search] {
   flex: 1; font: inherit; font-size: 1.1rem; padding: .6rem .8rem;
   border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg);
 }
+form.search select {
+  font: inherit; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--card); color: var(--fg);
+}
 button {
   font: inherit; padding: .4rem .9rem; border: 1px solid var(--line); border-radius: 6px;
   background: var(--card); color: var(--fg); cursor: pointer;
@@ -53,6 +57,8 @@ button:hover { border-color: var(--accent); }
 .passage details summary { cursor: pointer; list-style: none; }
 .passage details summary::-webkit-details-marker { display: none; }
 .passage details[open] summary .more { display: none; }
+.passage details:not([open]) .before { display: none; }
+.passage mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .more { color: var(--accent); }
 .empty { color: var(--muted); margin-top: 2rem; }
 .detail { display: grid; grid-template-columns: 14rem 1fr; gap: 2rem; }

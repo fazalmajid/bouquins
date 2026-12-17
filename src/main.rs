@@ -5,6 +5,7 @@ mod chunk;
 mod covers;
 mod embed;
 mod extract;
+mod fts5;
 mod indexer;
 mod store;
 mod web;
@@ -23,7 +24,7 @@ const USAGE: &str = "\
 Usage: bouquins serve --library DIR --data DIR [OPTIONS]
 
 Index the ePub and PDF books under the library directory and serve a
-semantic search interface over HTTP. The data directory holds the model
+semantic and full-text search interface over HTTP. The data directory holds the model
 (DATA/model, see scripts/fetch-model.sh), the vector database, the catalog
 and the covers.
 

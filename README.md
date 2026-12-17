@@ -6,7 +6,8 @@ bouquins scans a directory tree of books, extracts their full text, splits
 it into passages, embeds each passage with a multilingual model and stores
 the vectors in an embedded copy of [Chroma](https://github.com/chroma-core/chroma).
 You then search by meaning rather than by keyword, in English, French or any
-of the model's ~100 languages, from a small web UI. Results are the best
+of the model's ~100 languages, from a small web UI. Exact full-text search
+is also available. Results are the best
 matching passages grouped by book, with covers and a link that opens the
 book at the right page.
 
@@ -24,9 +25,13 @@ on the CPU is unrealistic.
 
 ## What it does
 
-- **Full-text semantic search.** A query like "why did the Roman republic
+- **Semantic search.** A query like "why did the Roman republic
   fall" finds passages that discuss it, whatever words they use. Queries
   and books can be in different languages.
+- **Full-text search.** Choose "Full text" next to the search field to find
+  exact text instead: `word`, `"a phrase"`, `AND`, `OR`, `NOT` and
+  parentheses. It ignores case, matches inside words, and needs words of at
+  least 3 characters. Matches are highlighted.
 - **Results by book.** Up to 20 books, each with its best three passages,
   the page (PDF) or chapter (ePub) they come from, and a relevance score.
   PDF results link to `/file/ID#page=N`, which opens the PDF at that page in
@@ -79,7 +84,9 @@ Some details:
   stores passages, so the GPU is never shared.
 - **Search.** The query is embedded with the model's `query:` prefix
   (passages use `passage:`), the 80 nearest passages are fetched from
-  Chroma, and they are grouped by book.
+  Chroma, and they are grouped by book. Full-text queries skip the model
+  and go straight to the SQLite FTS5 trigram index that Chroma maintains,
+  ranked by BM25.
 - **The catalog** (`books.json`) records each book's path, metadata, size
   and modification time, index status, cover and passage count. A book's
   ID is a hash of its path. The catalog is rewritten atomically, and a

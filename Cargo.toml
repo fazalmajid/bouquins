@@ -19,6 +19,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["net", "process", "sync"] }
 tokio-util = { workspace = true, features = ["io"] }
+# Already used by Chroma; for full-text queries on its database.
+sqlx = { workspace = true }
 
 chroma-cache = { workspace = true }
 chroma-config = { workspace = true }
