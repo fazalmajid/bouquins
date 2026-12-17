@@ -1,6 +1,6 @@
 # bouquins
 
-Semantic search over a library of ePub and PDF books, on your own machine.
+Semantic and full-text search over a library of ePub and PDF books, on your own machine.
 
 bouquins scans a directory tree of books, extracts their full text, splits
 it into passages, embeds each passage with a multilingual model and stores

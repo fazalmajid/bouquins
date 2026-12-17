@@ -1,4 +1,4 @@
-//! bouquins: semantic search over an ePub and PDF library.
+//! bouquins: semantic and full-text search over an ePub and PDF library.
 
 mod catalog;
 mod chunk;

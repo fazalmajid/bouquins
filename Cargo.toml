@@ -2,7 +2,7 @@
 name = "bouquins"
 version = "0.1.0"
 edition = "2021"
-description = "Semantic search over an ePub and PDF library"
+description = "Semantic and full-text search over an ePub and PDF library"
 license = "AGPL-3.0-only"
 repository = "https://github.com/fazalmajid/bouquins"
 publish = false
