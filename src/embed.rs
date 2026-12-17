@@ -1,12 +1,15 @@
 //! Sentence embeddings with multilingual-e5-base (XLM-RoBERTa), computed
-//! in-process with candle: on the GPU with the `cuda` feature, otherwise on
-//! the CPU.
+//! in-process with candle: on the GPU with the `cuda` or `metal` feature,
+//! otherwise on the CPU.
 
 use crate::xlmr::{mean_pool, Config, Encoder, Packed};
 use candle_core::{DType, Device, D};
 use candle_nn::VarBuilder;
 use std::path::Path;
 use tokenizers::{Tokenizer, TruncationParams};
+
+#[cfg(all(feature = "cuda", feature = "metal"))]
+compile_error!("the `cuda` and `metal` features are mutually exclusive");
 
 /// Model input limit, including the special tokens.
 pub const MAX_TOKENS: usize = 512;
@@ -46,12 +49,18 @@ fn weights(dir: &Path, dtype: DType, device: &Device) -> Result<VarBuilder<'stat
 
 impl Embedder {
     pub fn load(dir: &Path) -> Result<Embedder, String> {
+        #[cfg(not(feature = "metal"))]
         let device = if cfg!(feature = "cuda") {
             Device::new_cuda(0).map_err(|e| format!("CUDA device 0: {e}"))?
         } else {
             Device::Cpu
         };
+        #[cfg(feature = "metal")]
+        let device = Device::new_metal(0).map_err(|e| format!("Metal device 0: {e}"))?;
+        #[cfg(not(feature = "metal"))]
         let dtype = if device.is_cuda() { DType::F16 } else { DType::F32 };
+        #[cfg(feature = "metal")]
+        let dtype = DType::F16;
         let config = load_config(dir)?;
         let model = Encoder::new(&config, weights(dir, dtype, &device)?).map_err(err)?;
         let mut tokenizer = load_tokenizer(dir)?;
@@ -62,6 +71,10 @@ impl Embedder {
     }
 
     pub fn device_name(&self) -> &'static str {
+        #[cfg(feature = "metal")]
+        if self.device.is_metal() {
+            return "Metal";
+        }
         if self.device.is_cuda() {
             "CUDA"
         } else {
@@ -175,7 +188,8 @@ mod tests {
     }
 
     /// Throughput by batch size and f16 accumulation. Run with
-    /// `cargo test --release --features cuda -- --ignored --nocapture bench`.
+    /// `cargo test --release --features cuda -- --ignored --nocapture bench`,
+    /// or with `--features metal`.
     #[test]
     #[ignore]
     fn bench() {
@@ -185,7 +199,12 @@ mod tests {
         let texts: Vec<String> = (0..512).map(|i| format!("{i} {}", para.repeat(26))).collect();
         let tokens = e.tokenizer.encode(format!("passage: {}", texts[0]), true).unwrap().len();
         e.passages(&texts[..64]).unwrap(); // warm up
-        for reduced in [false, true] {
+        // Reduced-precision accumulation is a CUDA setting: one pass on Metal.
+        #[cfg(not(feature = "metal"))]
+        let modes = [false, true];
+        #[cfg(feature = "metal")]
+        let modes = [false];
+        for reduced in modes {
             #[cfg(feature = "cuda")]
             candle_core::cuda::set_gemm_reduced_precision_f16(reduced);
             for batch in [16, 32, 64, 128] {
